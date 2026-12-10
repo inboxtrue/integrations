@@ -1,0 +1,1329 @@
+openapi: 3.0.3
+info:
+  title: inboxtrue API
+  version: 1.0.0
+  description: |
+    Email-validation API for inboxtrue.com.
+
+    All endpoints require a Bearer API key in the `Authorization` header
+    (provisioned in the dashboard at `/keys`), or an OAuth access token
+    granted one of the scopes the endpoint lists. The rate-limited endpoints
+    (`GET /v1/credits`, `GET /v1/email/validate`,
+    `POST /v1/email/validate/bulk` and `POST /v1/webhooks`) return the
+    standard `X-RateLimit-*` headers on both successful and `429` responses.
+servers:
+- url: https://api.inboxtrue.com
+- url: /
+tags:
+- name: account
+  description: Account-level information (credit balance).
+- name: email
+  description: Single-email validation.
+- name: bulk
+  description: |
+    Asynchronous bulk validation. Submit up to 200,000 emails per order,
+    poll the order until `status` is `delivered`, then either download
+    the JSONL result file or receive it via webhook.
+- name: webhooks
+  description: |
+    Webhook delivery for completed bulk orders.
+
+    Webhooks are only sent to verified endpoints, registered on the
+    dashboard at `/webhooks` or subscribed through `POST /v1/webhooks`.
+    Each endpoint has its own secret, shown once when it is registered, and
+    every webhook is signed with it following the Standard Webhooks scheme
+    (https://www.standardwebhooks.com).
+
+    **Verification.** A newly registered endpoint is POSTed a signed
+    `webhook.verify` event whose `data.challenge` is a random string. The
+    endpoint must answer 2xx within 10 seconds with a body that is exactly
+    the challenge, or JSON `{"challenge": "<the string>"}`. A subscription
+    made through the API may instead send the challenge to
+    `POST /v1/webhooks/{webhook_id}/verify` within 10 minutes. Until an
+    endpoint is verified it receives nothing else. An endpoint whose last 5
+    deliveries were all abandoned is unverified again, and its owner is
+    emailed.
+
+    Besides `email.bulk.validated`, an endpoint receives `webhook.verify` and
+    `webhook.test` (sent from the dashboard) events in the same signed
+    envelope, so dispatch on the body's `type`.
+
+    **Routing.** An order created with a `webhook_url` notifies only that
+    endpoint. Otherwise every verified endpoint subscribed to the order's
+    source (the API key, connected app, or dashboard upload that created
+    it) is notified. A subscription made through the API belongs to the
+    API key or connected app that made it: only that credential lists or
+    deletes it, and it receives the events of orders that credential
+    creates, as well as of any order on the account that names its url as
+    `webhook_url`. See `POST /v1/email/validate/bulk` → Callbacks for the
+    full schema and verification recipe.
+paths:
+  /v1/credits:
+    get:
+      tags:
+      - account
+      summary: Get the remaining credit balance.
+      operationId: getCredits
+      description: |
+        Returns the credits available to the authenticated account: paid
+        credits, free-plan credits (usable only for bulk validation) and
+        their sum. This call uses no credits but is rate-limited.
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - credits.read
+      responses:
+        '200':
+          description: Current credit balance.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+            X-RateLimit-Bucket:
+              $ref: '#/components/headers/X-RateLimit-Bucket'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /v1/email/validate:
+    get:
+      tags:
+      - email
+      summary: Validate a single email address.
+      operationId: validateEmail
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - email.validate
+      parameters:
+      - name: email
+        in: query
+        required: true
+        schema:
+          type: string
+        example: user@example.com
+      - name: timeout
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 90
+          default: 60
+        description: Maximum time in seconds to wait for validation (1-90).
+      - name: smtp_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+        description: Restrict validation to the SMTP probe against the recipient's mail servers, for 0.25 credit instead of
+          1. Catch-all domains report `ambiguous`; greylisted domains report `greylisted` without retrying, as a final result
+          with no `retry_after`.
+      responses:
+        '200':
+          description: Validation result. One paid credit is charged per checked address, or 0.25 with `smtp_only`; malformed
+            addresses and checks that error out are free. Accounts without paid credits validate for free under a much lower
+            rate limit.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+            X-RateLimit-Bucket:
+              $ref: '#/components/headers/X-RateLimit-Bucket'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /v1/email/validate/bulk:
+    post:
+      tags:
+      - bulk
+      summary: Create a bulk validation order.
+      operationId: createBulkOrder
+      description: |
+        Submit a batch of email addresses for asynchronous validation.
+
+        - Up to **200,000** emails per order.
+        - Emails are deduplicated before validation.
+        - Results are not returned in submission order; match them by
+          `email`.
+        - Credits for the entire order are reserved up front. Per-email
+          errors (`malformed`, `temp_error`, `perm_error`) are refunded
+          when the order is delivered.
+        - **Rate limit:** this endpoint uses a low-burst policy
+          (1 request / 5 minutes, burst 10). Inspect the
+          `X-RateLimit-*` response headers for the live values.
+        - If `webhook_url` is set, it must exactly match a verified endpoint
+          on the account, registered on the dashboard at `/webhooks` or
+          subscribed through `POST /v1/webhooks`; otherwise the request
+          returns `400`.
+
+        The response returns immediately with the new `order_id` and
+        `status: "processing"`. Poll `GET /v1/email/validate/bulk/{order_id}`
+        or register a webhook endpoint to be notified on completion.
+
+        **Retries.** Send a unique `Idempotency-Key` header with each order
+        so a retry after a timeout cannot create and charge a second order.
+        A request whose key was already used returns the existing order in
+        its current state, as `GET /v1/email/validate/bulk/{order_id}` would,
+        with an `Idempotent-Replayed: true` header. Only the key is compared,
+        so a reused key returns the original order even if the body differs.
+        A retry that arrives while the first request with its key is still
+        running returns `409`; retry it after a few seconds. Retries count
+        against the rate limit.
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - email.bulk.validate
+      parameters:
+      - name: smtp_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+        description: Validate every email in the order SMTP-only, as with `smtp_only` on `GET /v1/email/validate`, for 0.25
+          credit per email instead of 1. If also supplied in the JSON body, both values must agree.
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description: Client-chosen key, unique per order on the account, such as a UUID. A request with a key already used
+          returns the existing order instead of creating another.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkCreateRequest'
+            example:
+              emails:
+              - alice@example.com
+              - bob@example.com
+              webhook_url: https://example.com/inboxtrue/webhook
+          text/plain:
+            schema:
+              type: string
+              description: |
+                One email address per line. Whitespace is trimmed,
+                duplicates are removed. Results are not returned in
+                submission order; match them by `email`. The
+                `webhook_url` field is **not supported** in plain-text
+                mode — use `application/json` to set a webhook.
+            example: |
+              alice@example.com
+              bob@example.com
+      responses:
+        '200':
+          description: Order accepted and queued, or the existing order for a reused `Idempotency-Key`.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+            X-RateLimit-Bucket:
+              $ref: '#/components/headers/X-RateLimit-Bucket'
+            Idempotent-Replayed:
+              schema:
+                type: string
+                enum:
+                - 'true'
+              description: Present when the response is an existing order returned for a reused `Idempotency-Key`.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/BulkCreateResponse'
+                - $ref: '#/components/schemas/BulkOrder'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: |
+            The first request with this `Idempotency-Key` is still being
+            processed, or the key was used by another OAuth grant on the
+            account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                msg: An order with this Idempotency-Key is still being created. Retry in a few seconds.
+        '422':
+          description: The JSON body contains an unknown field, a non-boolean `smtp_only`, or a value for `smtp_only` that
+            conflicts with the query parameter.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      callbacks:
+        orderDelivered:
+          '{$request.body#/webhook_url}':
+            post:
+              summary: Delivered-order notification.
+              operationId: bulkOrderDeliveredCallback
+              description: |
+                Sent once when the bulk order transitions to
+                `status: "delivered"`. Authenticated via the
+                `Webhook-Id`, `Webhook-Timestamp` and `Webhook-Signature`
+                headers (Standard Webhooks, https://www.standardwebhooks.com).
+
+                **Signature.** `Webhook-Signature` holds one or more
+                space-separated `v1,<base64>` values, each the base64
+                HMAC-SHA256 of `f"{Webhook-Id}.{Webhook-Timestamp}.".encode() + raw_body`,
+                keyed with the base64-decoded secret of the endpoint.
+                `Webhook-Timestamp` is the attempt time in unix seconds;
+                reject requests where it differs from your clock by more
+                than your tolerance to mitigate replay.
+
+                **Delivery semantics.**
+                - `Content-Type: application/json`,
+                  `User-Agent: inboxtrue-webhook/1`.
+                - Success: any 2xx response. Timeout: 30 s.
+                - Retries: up to **10 attempts** with exponential backoff
+                  `15s * 1.5^attempt` (≈22s, 34s, 51s, 76s, 114s, 171s,
+                  257s, 385s, 577s between successive failures). After 10
+                  attempts the delivery is abandoned silently — fall back
+                  to `GET /v1/email/validate/bulk/{order_id}` to recover.
+                - **At-least-once.** A delivery may be POSTed more than
+                  once if a previous attempt's response was not received
+                  as a 2xx. Every attempt carries the same `Webhook-Id`
+                  and body `id`; deduplicate on either.
+                - If the endpoint is deleted before delivery succeeds, no
+                  further HTTP requests are made and the delivery is
+                  eventually abandoned.
+
+                **Verification (Python):**
+                ```python
+                import base64, hashlib, hmac, time
+
+                def verify(secret: str, headers, body: bytes,
+                           tolerance_s: int = 300) -> bool:
+                    msg_id = headers['Webhook-Id']
+                    ts = headers['Webhook-Timestamp']
+                    if abs(time.time() - int(ts)) > tolerance_s:
+                        return False
+                    signed = f'{msg_id}.{ts}.'.encode() + body
+                    digest = hmac.new(base64.b64decode(secret), signed,
+                                      hashlib.sha256).digest()
+                    expected = 'v1,' + base64.b64encode(digest).decode()
+                    return any(hmac.compare_digest(expected, sig)
+                               for sig in headers['Webhook-Signature'].split())
+                ```
+
+                **Verification (Node.js):**
+                ```js
+                const crypto = require('crypto');
+
+                function verify(secret, headers, rawBody, toleranceS = 300) {
+                  const id = headers['webhook-id'];
+                  const ts = headers['webhook-timestamp'];
+                  if (Math.abs(Date.now() / 1000 - Number(ts)) > toleranceS) return false;
+                  const expected = 'v1,' + crypto
+                    .createHmac('sha256', Buffer.from(secret, 'base64'))
+                    .update(Buffer.concat([Buffer.from(`${id}.${ts}.`), rawBody]))
+                    .digest('base64');
+                  return headers['webhook-signature'].split(' ').some((sig) =>
+                    sig.length === expected.length &&
+                    crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected)));
+                }
+                ```
+              parameters:
+              - name: Webhook-Id
+                in: header
+                required: true
+                schema:
+                  type: string
+                  format: uuid
+                description: Delivery id, identical across retries and equal to the body's `id`.
+              - name: Webhook-Timestamp
+                in: header
+                required: true
+                schema:
+                  type: integer
+                description: Unix seconds when this attempt was signed.
+                example: 1718468585
+              - name: Webhook-Signature
+                in: header
+                required: true
+                schema:
+                  type: string
+                example: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
+              - name: User-Agent
+                in: header
+                required: true
+                schema:
+                  type: string
+                  enum:
+                  - inboxtrue-webhook/1
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema:
+                      $ref: '#/components/schemas/WebhookPayload'
+              responses:
+                2XX:
+                  description: Webhook accepted. Any 2xx response marks the delivery successful.
+    get:
+      tags:
+      - bulk
+      summary: List bulk orders for the authenticated user.
+      operationId: listBulkOrders
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - email.bulk.validate
+      - oauth2:
+        - email.bulk.read.all
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+        description: 1-indexed page number. Page size is 20.
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - processing
+          - delivered
+        description: Only orders in this status. `delivered` sorts by delivery time, most recent first, so a poller only needs
+          the first page to see new deliveries.
+      responses:
+        '200':
+          description: Page of orders, newest first (most recently delivered first with `status=delivered`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkOrderList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /v1/email/validate/bulk/{order_id}:
+    get:
+      tags:
+      - bulk
+      summary: Get a single bulk order.
+      operationId: getBulkOrder
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - email.bulk.validate
+      - oauth2:
+        - email.bulk.read.all
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: |
+            Order details. `download_url` is `null` until `status` is
+            `delivered`, then a fresh signed link on every call.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkOrder'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/email/validate/bulk/{order_id}/chunks:
+    get:
+      tags:
+      - bulk
+      summary: List finished result chunks of a bulk order.
+      operationId: listBulkOrderChunks
+      description: |
+        Stream results while an order is still processing. Orders are split
+        into chunks numbered from `1` to `chunk_count`; each finished chunk
+        is a JSONL file with one `ValidationResult` per line.
+
+        Returns the finished chunks numbered after `after`, stopping at the
+        first chunk that is still processing, so passing the last returned
+        `chunk` as the next `after` never skips one. The order is complete
+        once `chunk_count` has been returned.
+
+        Chunk URLs are signed and expire after 24 hours; call again for
+        fresh ones. Chunks are only listed until 1 day after the order is
+        delivered; after that this returns `410` and the full results must
+        be fetched from the `download_url` of
+        `GET /v1/email/validate/bulk/{order_id}`.
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - email.bulk.validate
+      - oauth2:
+        - email.bulk.read.all
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: after
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Finished chunks after `after`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkOrderChunkList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          description: The order was delivered more than 1 day ago; download the full results instead.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/email/validate/bulk/{order_id}/results:
+    get:
+      tags:
+      - bulk
+      summary: Page through the results of a delivered bulk order.
+      operationId: listBulkOrderResults
+      description: |
+        The results of the JSONL download as JSON pages, for tools that loop
+        over records rather than parse a file. Follow `next_url`, or pass
+        `next_cursor` as `cursor`, until `has_more` is `false`. Cursors stay
+        valid for as long as the order's results can be downloaded.
+
+        Only delivered orders have results; while the order is processing
+        this returns `409`, and finished chunks can be read from
+        `GET /v1/email/validate/bulk/{order_id}/chunks` instead.
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - email.bulk.validate
+      - oauth2:
+        - email.bulk.read.all
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 500
+        description: Results per page.
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: The `next_cursor` of the previous page. Omit it for the first page.
+      responses:
+        '200':
+          description: A page of results.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkOrderResults'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The order is still processing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/webhooks:
+    post:
+      tags:
+      - webhooks
+      summary: Subscribe a webhook url.
+      operationId: createWebhookSubscription
+      description: |
+        Subscribe a url to the events of orders created by the calling API key
+        or connected app, the way automation platforms register a trigger when
+        a flow is switched on. The subscription starts `pending` and is sent a
+        `webhook.verify` event; see the `webhooks` tag for how to verify it.
+
+        The response carries the subscription's signing `secret`, which is not
+        shown again. An account can have up to 100 subscriptions made through
+        the API, besides the endpoints registered on the dashboard. Subscribing
+        a url again after the credential that subscribed it was disabled
+        replaces that subscription.
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - email.bulk.validate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - url
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  maxLength: 512
+                  description: The https url to POST events to.
+                  example: https://example.com/inboxtrue/webhook
+      responses:
+        '200':
+          description: The new subscription and its secret.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+            X-RateLimit-Bucket:
+              $ref: '#/components/headers/X-RateLimit-Bucket'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - webhook
+                - secret
+                properties:
+                  webhook:
+                    $ref: '#/components/schemas/WebhookSubscription'
+                  secret:
+                    type: string
+                    description: Base64 key that signs this subscription's webhooks. Shown only in this response.
+                    example: BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSY=
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The url is already registered on the account, or the account has 100 subscriptions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    get:
+      tags:
+      - webhooks
+      summary: List webhook subscriptions made by this credential.
+      operationId: listWebhookSubscriptions
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - email.bulk.validate
+      responses:
+        '200':
+          description: The subscriptions made with the calling API key or connected app.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - webhooks
+                properties:
+                  webhooks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookSubscription'
+                    description: Newest first.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /v1/webhooks/{webhook_id}:
+    delete:
+      tags:
+      - webhooks
+      summary: Delete a webhook subscription.
+      operationId: deleteWebhookSubscription
+      description: |
+        Stops deliveries to the url, as when a flow is switched off. Only the
+        API key or connected app that made the subscription can delete it.
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - email.bulk.validate
+      parameters:
+      - name: webhook_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/webhooks/{webhook_id}/verify:
+    post:
+      tags:
+      - webhooks
+      summary: Verify a webhook subscription by sending its challenge back.
+      operationId: confirmWebhookSubscription
+      description: |
+        For receivers that can't choose what they reply to the
+        `webhook.verify` event: send its `data.challenge` here, with the
+        credential that made the subscription, within 10 minutes of the event.
+        A wrong or expired challenge returns `400`; delete the subscription and
+        subscribe the url again.
+      security:
+      - bearerAuth: []
+      - oauth2:
+        - email.bulk.validate
+      parameters:
+      - name: webhook_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - challenge
+              properties:
+                challenge:
+                  type: string
+                  description: The `data.challenge` of the `webhook.verify` event.
+      responses:
+        '200':
+          description: The subscription, now verified.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - webhook
+                properties:
+                  webhook:
+                    $ref: '#/components/schemas/WebhookSubscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The subscription is already verified.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: https://inboxtrue.com/oauth/authorize
+          tokenUrl: https://inboxtrue.com/b/oauth/token
+          refreshUrl: https://inboxtrue.com/b/oauth/token
+          scopes:
+            email.validate: Validate single email addresses.
+            credits.read: Read the remaining credit balance.
+            email.bulk.validate: Create bulk validation orders and read the orders this connection created.
+            email.bulk.read.all: Read every bulk validation order on the account.
+      description: |
+        OAuth 2.0 authorization code flow with PKCE (S256), for apps acting on a user's behalf. Clients register through RFC 7591 dynamic client registration, advertised at `https://inboxtrue.com/.well-known/oauth-authorization-server`. An access token is sent as `Authorization: Bearer <token>`, like an API key, and an operation accepts it if it was granted any of the scopes the operation lists.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        API key issued from the dashboard `/keys` page. Send as
+        `Authorization: Bearer <key>`. Keys are 64-character hex strings.
+  schemas:
+    ErrorResponse:
+      type: object
+      required:
+      - msg
+      properties:
+        msg:
+          type: string
+          description: Human-readable error message.
+    InsufficientScopeError:
+      type: object
+      required:
+      - error
+      - msg
+      properties:
+        error:
+          type: string
+          enum:
+          - insufficient_scope
+        msg:
+          type: string
+          description: Human-readable error message.
+    CreditsResponse:
+      type: object
+      required:
+      - remaining_credits
+      - paid_credits
+      - free_bulk_credits
+      properties:
+        remaining_credits:
+          type: number
+          description: Sum of `paid_credits` and `free_bulk_credits`. Fractional, since an SMTP-only validation costs 0.25
+            credit.
+          example: 4980.25
+        paid_credits:
+          type: number
+          description: Paid credits, spent by single and bulk validations. Without paid credits, single validations are free
+            under a lower rate limit.
+          example: 4500
+        free_bulk_credits:
+          type: number
+          description: Unused free-plan credits, spent only by bulk validations.
+          example: 480.25
+    ValidationResult:
+      type: object
+      required:
+      - email
+      - validity
+      - validated_at
+      - is_disposable
+      - is_consumer
+      - mx_records
+      properties:
+        email:
+          type: string
+          description: The original email address that was submitted.
+          example: user@example.com
+        normalized:
+          type: string
+          nullable: true
+          description: Normalized form of the email address. `null` if malformed.
+          example: user@example.com
+        validity:
+          type: string
+          enum:
+          - valid
+          - ambiguous
+          - maybe_valid
+          - invalid
+          - greylisted
+          - malformed
+          - temp_error
+          - perm_error
+          description: Validation result.
+        validated_at:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp, in UTC, of when the validation was performed.
+        uses_greylist:
+          type: boolean
+          nullable: true
+          description: Whether the domain greylists our check. Can be `null` in bulk results when unknown.
+        retry_after:
+          type: string
+          nullable: true
+          format: date-time
+          description: The earliest time worth retrying this address. Set for `greylisted`, except with `smtp_only`, and for
+            a `temp_error` from a mail provider that usually answers a retry within minutes. `null` otherwise. Single validations
+            only.
+        is_disposable:
+          type: boolean
+          description: Whether the email uses a disposable/temporary provider.
+        is_consumer:
+          type: boolean
+          description: Whether the domain is a consumer email provider (gmail, yahoo, etc.).
+        is_domain_catchall:
+          type: boolean
+          nullable: true
+          description: Whether the domain accepts all addresses. `null` if unknown.
+        mx_records:
+          type: array
+          items:
+            type: string
+          description: MX hostnames found for the domain.
+        gateway:
+          type: string
+          nullable: true
+          description: The mail provider or secure email gateway in front of the domain, named from its first MX host, such
+            as `google`. `null` when we don't recognize it. Some secure email gateways never reveal whether a mailbox exists,
+            so their addresses come back `ambiguous` and a retry won't change that.
+          example: google
+    BulkCreateRequest:
+      type: object
+      required:
+      - emails
+      additionalProperties: false
+      properties:
+        emails:
+          type: array
+          items:
+            type: string
+          maxItems: 200000
+          description: Email addresses to validate. Whitespace is trimmed, duplicates removed. Results are not returned in
+            submission order; match them by `email`.
+        webhook_url:
+          type: string
+          format: uri
+          maxLength: 512
+          description: Optional webhook endpoint to notify, instead of the endpoints subscribed to the credential creating
+            the order. Must exactly match a verified endpoint on the account, registered on the dashboard at `/webhooks` or
+            subscribed through `POST /v1/webhooks`.
+          example: https://example.com/inboxtrue/webhook
+        smtp_only:
+          type: boolean
+          description: Validate every email SMTP-only. If also supplied as a query parameter, both values must agree. Defaults
+            to false when omitted from both places.
+    BulkCreateResponse:
+      type: object
+      required:
+      - order_id
+      - email_count
+      - status
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        email_count:
+          type: integer
+          description: Number of unique emails accepted into the order.
+        status:
+          type: string
+          enum:
+          - processing
+        webhook_url:
+          type: string
+          nullable: true
+        smtp_only:
+          type: boolean
+          description: Whether the order is validated SMTP-only.
+    BulkOrderSummary:
+      type: object
+      required:
+      - order_id
+      - email_count
+      - created_at
+      - status
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        email_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum:
+          - processing
+          - delivered
+        download_url:
+          type: string
+          nullable: true
+          format: uri
+          description: Signed URL to the results as newline-delimited JSON (`application/jsonl`), one `ValidationResult` per
+            line. Needs no `Authorization` header, and must not be sent one. Expires after 7 days; list or fetch the order
+            again for a fresh link. `null` while `status` is `processing`.
+          example: https://q5cdn.com/mx1/0123456789abcdef.jsonl?expires=1781620321&purpose=inboxtrue-bulk-download&salt=ab12&sig=cd34
+        webhook_url:
+          type: string
+          nullable: true
+        smtp_only:
+          type: boolean
+          description: Whether the order is validated SMTP-only.
+    BulkOrder:
+      allOf:
+      - $ref: '#/components/schemas/BulkOrderSummary'
+      - type: object
+        required:
+        - download_url
+        - chunk_count
+        - chunks_completed
+        properties:
+          chunk_count:
+            type: integer
+            description: Number of result chunks the order is split into.
+          chunks_completed:
+            type: integer
+            description: Chunks whose results are ready; see `GET /v1/email/validate/bulk/{order_id}/chunks`.
+    BulkOrderList:
+      type: object
+      required:
+      - page
+      - has_next
+      - orders
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        has_next:
+          type: boolean
+        orders:
+          type: array
+          items:
+            $ref: '#/components/schemas/BulkOrderSummary'
+    BulkOrderChunkList:
+      type: object
+      required:
+      - chunk_count
+      - chunks
+      properties:
+        chunk_count:
+          type: integer
+        chunks:
+          type: array
+          items:
+            type: object
+            required:
+            - chunk
+            - url
+            properties:
+              chunk:
+                type: integer
+                minimum: 1
+              url:
+                type: string
+                format: uri
+                description: Signed JSONL download, valid for 24 hours. Needs no `Authorization` header.
+    BulkOrderResults:
+      type: object
+      required:
+      - order_id
+      - results
+      - has_more
+      - next_cursor
+      - next_url
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationResult'
+          description: Results in the order of the JSONL download.
+        has_more:
+          type: boolean
+        next_cursor:
+          type: string
+          nullable: true
+          description: Pass as `cursor` for the next page. `null` on the last page.
+        next_url:
+          type: string
+          nullable: true
+          format: uri
+          description: This endpoint with `limit` and `cursor` set for the next page, for clients that paginate by following
+            a url. Send it with the same `Authorization` header. `null` on the last page.
+    WebhookPayload:
+      type: object
+      required:
+      - id
+      - type
+      - timestamp
+      - data
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Delivery id, the same as the `Webhook-Id` header.
+        type:
+          type: string
+          enum:
+          - email.bulk.validated
+          - webhook.verify
+          - webhook.test
+          description: '`data` is the delivered order for `email.bulk.validated`, `{"challenge": ...}` for `webhook.verify`
+            and `{"message": ...}` for `webhook.test`.'
+        timestamp:
+          type: string
+          format: date-time
+          description: When the event was queued.
+        data:
+          anyOf:
+          - type: object
+            required:
+            - order_id
+            - email_count
+            - created_at
+            - status
+            - smtp_only
+            - download_url
+            - results_url
+            - validities
+            properties:
+              order_id:
+                type: string
+                format: uuid
+              email_count:
+                type: integer
+              created_at:
+                type: string
+                format: date-time
+              status:
+                type: string
+                enum:
+                - delivered
+              smtp_only:
+                type: boolean
+                description: Whether the order was validated SMTP-only.
+              download_url:
+                type: string
+                format: uri
+                description: Signed URL to the JSONL results, needing no `Authorization` header. Expires after 7 days; fetch
+                  the order for a fresh link.
+                example: https://q5cdn.com/mx1/0123456789abcdef.jsonl?expires=1781620321&purpose=inboxtrue-bulk-download&salt=ab12&sig=cd34
+              results_url:
+                type: string
+                format: uri
+                description: The order's `GET /v1/email/validate/bulk/{order_id}/results`, to page through the results as
+                  JSON. Needs the `Authorization` header.
+              validities:
+                type: object
+                required:
+                - valid
+                - maybe_valid
+                - ambiguous
+                - invalid
+                - unchecked
+                properties:
+                  valid:
+                    type: integer
+                  maybe_valid:
+                    type: integer
+                  ambiguous:
+                    type: integer
+                    description: '`ambiguous` and `greylisted` results.'
+                  invalid:
+                    type: integer
+                  unchecked:
+                    type: integer
+                    description: '`malformed`, `temp_error` and `perm_error` results, which are refunded.'
+                description: How many results fall in each validity group.
+          - type: object
+            required:
+            - challenge
+            properties:
+              challenge:
+                type: string
+                description: Echo this back to verify the endpoint.
+          - type: object
+            required:
+            - message
+            properties:
+              message:
+                type: string
+      description: |
+        Body of every webhook event. Always sent as
+        `Content-Type: application/json`.
+    WebhookSubscription:
+      type: object
+      required:
+      - id
+      - url
+      - created_at
+      - status
+      - verified_at
+      - verify_error
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        created_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum:
+          - verified
+          - pending
+          - failed
+          description: Only a `verified` subscription receives events. `failed` when the last verification attempt failed,
+            as described by `verify_error`.
+        verified_at:
+          type: string
+          nullable: true
+          format: date-time
+        verify_error:
+          type: string
+          nullable: true
+          description: Why the last verification attempt failed.
+  headers:
+    X-RateLimit-Limit:
+      schema:
+        type: integer
+      description: Maximum number of requests permitted in the current window.
+    X-RateLimit-Remaining:
+      schema:
+        type: integer
+      description: Number of requests remaining in the current window.
+    X-RateLimit-Reset:
+      schema:
+        type: integer
+      description: Unix timestamp (seconds) at which the window resets.
+    X-RateLimit-Bucket:
+      schema:
+        type: string
+      description: Identifier for the rate-limit bucket that was consumed.
+    X-RateLimit-NextAvailable:
+      schema:
+        type: integer
+      description: |
+        Unix timestamp (seconds) when the next request will be permitted.
+        Only sent on `429` responses.
+    Retry-After:
+      schema:
+        type: integer
+      description: Seconds to wait before retrying. Only sent on `429` responses.
+  responses:
+    BadRequest:
+      description: Bad request (malformed parameters or body).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            msg: Invalid order_id.
+    Unauthorized:
+      description: Missing or invalid API key.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            msg: Unknown API key.
+    PaymentRequired:
+      description: Insufficient credits.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            msg: Missing credits.
+    Forbidden:
+      description: The OAuth access token was not granted a scope this operation accepts. API keys hold every scope.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          description: '`Bearer error="insufficient_scope"`, with the missing `scope`.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InsufficientScopeError'
+          example:
+            error: insufficient_scope
+            msg: This connection was not granted the email.validate scope; reconnect the app to approve it.
+    NotFound:
+      description: Order or webhook not found, or not owned by the caller.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            msg: Order not found.
+    TooManyRequests:
+      description: Rate limit exceeded.
+      headers:
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/X-RateLimit-Limit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/X-RateLimit-Remaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/X-RateLimit-Reset'
+        X-RateLimit-Bucket:
+          $ref: '#/components/headers/X-RateLimit-Bucket'
+        X-RateLimit-NextAvailable:
+          $ref: '#/components/headers/X-RateLimit-NextAvailable'
+        Retry-After:
+          $ref: '#/components/headers/Retry-After'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            msg: Too many requests.

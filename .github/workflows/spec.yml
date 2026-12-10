@@ -1,0 +1,19 @@
+name: Spec
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  published-spec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: curl -fsSL -o openapi.yaml https://api.inboxtrue.com/swagger.yaml
+      - run: git diff --exit-code -- openapi.yaml
