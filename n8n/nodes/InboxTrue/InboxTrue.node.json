@@ -1,0 +1,18 @@
+{
+	"node": "@inboxtrue/n8n-nodes-inboxtrue",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Marketing & Content", "Sales"],
+	"resources": {
+		"credentialDocumentation": [
+			{
+				"url": "https://github.com/inboxtrue/integrations/tree/master/n8n#credentials"
+			}
+		],
+		"primaryDocumentation": [
+			{
+				"url": "https://github.com/inboxtrue/integrations/tree/master/n8n"
+			}
+		]
+	}
+}

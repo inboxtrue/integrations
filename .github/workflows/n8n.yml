@@ -1,0 +1,25 @@
+name: n8n
+
+on:
+  push:
+    paths: [n8n/**, openapi.yaml, .github/workflows/n8n.yml]
+  pull_request:
+    paths: [n8n/**, openapi.yaml, .github/workflows/n8n.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: n8n
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test

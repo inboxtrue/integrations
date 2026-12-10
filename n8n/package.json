@@ -1,0 +1,62 @@
+{
+	"name": "@inboxtrue/n8n-nodes-inboxtrue",
+	"version": "0.1.0",
+	"description": "Validate email addresses with InboxTrue in n8n, and start workflows when bulk validation orders finish.",
+	"license": "MIT",
+	"homepage": "https://inboxtrue.com",
+	"keywords": [
+		"n8n-community-node-package",
+		"email validation",
+		"email verification",
+		"inboxtrue"
+	],
+	"author": {
+		"name": "InboxTrue",
+		"email": "support@inboxtrue.com",
+		"url": "https://inboxtrue.com"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/inboxtrue/integrations.git",
+		"directory": "n8n"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"build:watch": "tsc --watch",
+		"dev": "n8n-node dev",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"test": "n8n-node build && node --test",
+		"release": "n8n-node release",
+		"prepublishOnly": "n8n-node prerelease"
+	},
+	"files": [
+		"dist"
+	],
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	},
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": true,
+		"credentials": [
+			"dist/credentials/InboxTrueApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/InboxTrue/InboxTrue.node.js",
+			"dist/nodes/InboxTrueTrigger/InboxTrueTrigger.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "1.4.0",
+		"eslint": "9.32.0",
+		"n8n-workflow": "2.50.0",
+		"prettier": "3.6.2",
+		"typescript": "5.9.2",
+		"yaml": "2.9.1"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
+}

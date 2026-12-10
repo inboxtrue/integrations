@@ -22,6 +22,7 @@ itself.
 
 | Platform | Source              | Status         |
 | -------- | ------------------- | -------------- |
+| n8n      | [`n8n/`](n8n)       | In development |
 | Zapier   | [`zapier/`](zapier) | In development |
 
 Until your platform has an app, any tool with an HTTP request step can call the
