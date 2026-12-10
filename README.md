@@ -20,9 +20,12 @@ itself.
 
 ## Platforms
 
-Apps are listed here as they are published. Until your platform has one, any
-tool with an HTTP request step can call the API directly, as shown
-[below](#calling-the-api-directly).
+| Platform | Source              | Status         |
+| -------- | ------------------- | -------------- |
+| Zapier   | [`zapier/`](zapier) | In development |
+
+Until your platform has an app, any tool with an HTTP request step can call the
+API directly, as shown [below](#calling-the-api-directly).
 
 From a terminal, use the [InboxTrue CLI](https://github.com/inboxtrue/inboxtrue).
 
@@ -78,7 +81,8 @@ curl -fsSL -o openapi.yaml https://api.inboxtrue.com/swagger.yaml
 git diff openapi.yaml
 ```
 
-Then regenerate or update any app the change affects, and commit both together.
+Then update any app the change affects, and commit both together. Each app's
+README explains how to build and test it.
 
 ## License
 

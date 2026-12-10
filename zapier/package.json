@@ -1,0 +1,25 @@
+{
+  "name": "inboxtrue-zapier",
+  "version": "1.0.0",
+  "description": "InboxTrue email validation for Zapier",
+  "main": "index.js",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "validate": "zapier-platform validate"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "zapier-platform-core": "19.1.0"
+  },
+  "devDependencies": {
+    "nock": "14.0.17",
+    "yaml": "2.9.1",
+    "zapier-platform-cli": "19.1.0"
+  },
+  "overrides": {
+    "form-data": "4.0.6"
+  }
+}
