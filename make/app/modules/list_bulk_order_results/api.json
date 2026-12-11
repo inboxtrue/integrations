@@ -1,0 +1,18 @@
+{
+  "url": "/v1/email/validate/bulk/{{parameters.order_id}}/results",
+  "method": "GET",
+  "qs": {
+    "limit": 500
+  },
+  "response": {
+    "iterate": "{{body.results}}",
+    "output": "{{item}}",
+    "limit": "{{parameters.limit}}"
+  },
+  "pagination": {
+    "qs": {
+      "cursor": "{{body.next_cursor}}"
+    },
+    "condition": "{{body.has_more}}"
+  }
+}

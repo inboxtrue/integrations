@@ -1,0 +1,27 @@
+[
+  {
+    "name": "order_id",
+    "label": "Order ID",
+    "type": "text"
+  },
+  {
+    "name": "email_count",
+    "label": "Email count",
+    "type": "integer"
+  },
+  {
+    "name": "status",
+    "label": "Status",
+    "type": "text"
+  },
+  {
+    "name": "webhook_url",
+    "label": "Webhook URL",
+    "type": "text"
+  },
+  {
+    "name": "smtp_only",
+    "label": "SMTP only",
+    "type": "boolean"
+  }
+]

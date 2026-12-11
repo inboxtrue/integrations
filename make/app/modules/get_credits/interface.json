@@ -1,0 +1,17 @@
+[
+  {
+    "name": "remaining_credits",
+    "label": "Remaining credits",
+    "type": "number"
+  },
+  {
+    "name": "paid_credits",
+    "label": "Paid credits",
+    "type": "number"
+  },
+  {
+    "name": "free_bulk_credits",
+    "label": "Free bulk credits",
+    "type": "number"
+  }
+]

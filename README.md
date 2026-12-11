@@ -22,6 +22,7 @@ itself.
 
 | Platform | Source              | Status         |
 | -------- | ------------------- | -------------- |
+| Make     | [`make/`](make)     | In development |
 | n8n      | [`n8n/`](n8n)       | In development |
 | Zapier   | [`zapier/`](zapier) | In development |
 

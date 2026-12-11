@@ -1,0 +1,20 @@
+[
+  {
+    "name": "order_id",
+    "label": "Order ID",
+    "type": "text",
+    "required": true
+  },
+  {
+    "name": "limit",
+    "type": "uinteger",
+    "label": "Limit",
+    "required": true,
+    "default": 500,
+    "help": "The most bundles to return in one execution cycle.",
+    "validate": {
+      "min": 1,
+      "max": 3200
+    }
+  }
+]

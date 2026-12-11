@@ -1,0 +1,86 @@
+{
+  "app": {
+    "name": "inboxtrue",
+    "label": "InboxTrue",
+    "description": "Validate email addresses one at a time or in bulk.",
+    "language": "en"
+  },
+  "connections": [
+    {
+      "name": "inboxtrue",
+      "label": "InboxTrue",
+      "type": "basic"
+    }
+  ],
+  "webhooks": [
+    {
+      "name": "bulk_order_delivered",
+      "label": "Bulk order delivered",
+      "type": "web",
+      "connection": "inboxtrue"
+    }
+  ],
+  "modules": [
+    {
+      "name": "validate_email",
+      "label": "Validate an Email Address",
+      "description": "Validate a single email address.",
+      "typeId": 4,
+      "connection": "inboxtrue",
+      "crud": "read"
+    },
+    {
+      "name": "create_bulk_order",
+      "label": "Validate a List of Email Addresses",
+      "description": "Create a bulk validation order.",
+      "typeId": 4,
+      "connection": "inboxtrue",
+      "crud": "create"
+    },
+    {
+      "name": "get_bulk_order",
+      "label": "Get a Bulk Order",
+      "description": "Get a single bulk order.",
+      "typeId": 4,
+      "connection": "inboxtrue",
+      "crud": "read"
+    },
+    {
+      "name": "list_bulk_orders",
+      "label": "List Bulk Orders",
+      "description": "List bulk orders for the authenticated user.",
+      "typeId": 9,
+      "connection": "inboxtrue"
+    },
+    {
+      "name": "list_bulk_order_results",
+      "label": "List Bulk Order Results",
+      "description": "Page through the results of a delivered bulk order.",
+      "typeId": 9,
+      "connection": "inboxtrue"
+    },
+    {
+      "name": "get_credits",
+      "label": "Get Credit Balance",
+      "description": "Get the remaining credit balance.",
+      "typeId": 4,
+      "connection": "inboxtrue",
+      "crud": "read"
+    },
+    {
+      "name": "watch_bulk_orders",
+      "label": "Watch Delivered Bulk Orders",
+      "description": "Triggers when a bulk order created with this connection finishes.",
+      "typeId": 10,
+      "connection": "inboxtrue",
+      "webhook": "bulk_order_delivered"
+    },
+    {
+      "name": "make_api_call",
+      "label": "Make an API Call",
+      "description": "Performs an arbitrary authorized API call.",
+      "typeId": 12,
+      "connection": "inboxtrue"
+    }
+  ]
+}

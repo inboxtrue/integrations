@@ -1,0 +1,16 @@
+{
+  "verification": {
+    "condition": "{{body.type == 'webhook.verify'}}",
+    "respond": {
+      "type": "json",
+      "status": 200,
+      "body": {
+        "challenge": "{{body.data.challenge}}"
+      }
+    }
+  },
+  "condition": "{{body.type == 'email.bulk.validated'}}",
+  "respond": {
+    "status": 200
+  }
+}

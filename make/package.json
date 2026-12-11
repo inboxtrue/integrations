@@ -1,0 +1,20 @@
+{
+  "name": "inboxtrue-make",
+  "version": "1.0.0",
+  "description": "InboxTrue email validation for Make",
+  "private": true,
+  "scripts": {
+    "generate": "node generate.js",
+    "test": "node --test",
+    "upload": "node upload.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "yaml": "2.9.1"
+  },
+  "dependencies": {
+    "@makehq/sdk": "1.19.0"
+  }
+}

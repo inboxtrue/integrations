@@ -1,0 +1,60 @@
+[
+  {
+    "name": "email",
+    "label": "Email",
+    "type": "text"
+  },
+  {
+    "name": "normalized",
+    "label": "Normalized",
+    "type": "text"
+  },
+  {
+    "name": "validity",
+    "label": "Validity",
+    "type": "text"
+  },
+  {
+    "name": "validated_at",
+    "label": "Validated at",
+    "type": "date"
+  },
+  {
+    "name": "uses_greylist",
+    "label": "Uses greylist",
+    "type": "boolean"
+  },
+  {
+    "name": "retry_after",
+    "label": "Retry after",
+    "type": "date"
+  },
+  {
+    "name": "is_disposable",
+    "label": "Is disposable",
+    "type": "boolean"
+  },
+  {
+    "name": "is_consumer",
+    "label": "Is consumer",
+    "type": "boolean"
+  },
+  {
+    "name": "is_domain_catchall",
+    "label": "Is domain catchall",
+    "type": "boolean"
+  },
+  {
+    "name": "mx_records",
+    "label": "MX records",
+    "type": "array",
+    "spec": {
+      "type": "text"
+    }
+  },
+  {
+    "name": "gateway",
+    "label": "Gateway",
+    "type": "text"
+  }
+]

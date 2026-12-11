@@ -1,0 +1,9 @@
+[
+  {
+    "name": "apiKey",
+    "type": "password",
+    "label": "API key",
+    "required": true,
+    "help": "Create an API key on the [keys page](https://inboxtrue.com/keys) of your InboxTrue dashboard."
+  }
+]

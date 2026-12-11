@@ -1,0 +1,7 @@
+{
+  "url": "/v1/email/validate/bulk/{{payload.data.order_id}}",
+  "method": "GET",
+  "response": {
+    "output": "{{body}}"
+  }
+}

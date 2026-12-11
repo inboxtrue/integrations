@@ -1,0 +1,26 @@
+[
+  {
+    "name": "email",
+    "label": "Email",
+    "type": "text",
+    "required": true
+  },
+  {
+    "name": "timeout",
+    "label": "Timeout",
+    "type": "uinteger",
+    "default": 30,
+    "validate": {
+      "min": 1,
+      "max": 35
+    },
+    "help": "Maximum time in seconds to wait for validation. Make stops waiting for a module after 40 seconds."
+  },
+  {
+    "name": "smtp_only",
+    "label": "SMTP only",
+    "type": "boolean",
+    "default": false,
+    "help": "Restrict validation to the SMTP probe against the recipient's mail servers, for 0.25 credit instead of 1. Catch-all domains report `ambiguous`; greylisted domains report `greylisted` without retrying, as a final result with no `retry_after`."
+  }
+]

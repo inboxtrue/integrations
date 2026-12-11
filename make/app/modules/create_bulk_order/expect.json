@@ -1,0 +1,27 @@
+[
+  {
+    "name": "emails",
+    "label": "Emails",
+    "type": "array",
+    "spec": {
+      "type": "text"
+    },
+    "required": true,
+    "help": "Email addresses to validate. Whitespace is trimmed, duplicates removed. Results are not returned in submission order; match them by `email`."
+  },
+  {
+    "name": "webhook_url",
+    "label": "Webhook URL",
+    "type": "url",
+    "validate": {
+      "max": 512
+    },
+    "help": "Optional webhook endpoint to notify, instead of the endpoints subscribed to the credential creating the order. Must exactly match a verified endpoint on the account, registered on the dashboard at `/webhooks` or subscribed through `POST /v1/webhooks`."
+  },
+  {
+    "name": "smtp_only",
+    "label": "SMTP only",
+    "type": "boolean",
+    "help": "Validate every email SMTP-only. If also supplied as a query parameter, both values must agree. Defaults to false when omitted from both places."
+  }
+]

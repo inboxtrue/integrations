@@ -1,0 +1,12 @@
+{
+  "url": "/v1/webhooks",
+  "method": "POST",
+  "body": {
+    "url": "{{webhook.url}}"
+  },
+  "response": {
+    "data": {
+      "externalHookId": "{{body.webhook.id}}"
+    }
+  }
+}

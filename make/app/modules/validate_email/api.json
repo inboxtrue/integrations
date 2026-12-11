@@ -1,0 +1,8 @@
+{
+  "url": "/v1/email/validate",
+  "method": "GET",
+  "qs": "{{parameters}}",
+  "response": {
+    "output": "{{body}}"
+  }
+}
