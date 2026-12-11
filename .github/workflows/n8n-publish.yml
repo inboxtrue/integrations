@@ -1,9 +1,8 @@
 # Publishes the n8n package to npm with provenance, which n8n requires of
 # community nodes, when a tag like n8n/v0.1.0 is pushed.
 #
-# npm authenticates this workflow as a trusted publisher (configured on the
-# package's npm settings page for workflow n8n-publish.yml), or with an
-# NPM_TOKEN repository secret where that isn't set up yet.
+# npm authenticates this workflow as the package's trusted publisher,
+# configured on its npm settings page for workflow n8n-publish.yml.
 
 name: n8n publish
 
@@ -31,5 +30,3 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run release
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -1,6 +1,6 @@
 {
 	"name": "@inboxtrue/n8n-nodes-inboxtrue",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Validate email addresses with InboxTrue in n8n, and start workflows when bulk validation orders finish.",
 	"license": "MIT",
 	"homepage": "https://inboxtrue.com",
